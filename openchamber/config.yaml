@@ -1,7 +1,7 @@
 ﻿---
 name: "OpenChamber"
 description: "OpenChamber web UI for OpenCode on Home Assistant (based on magnusoverli/opencode add-on)"
-version: "0.1.0"
+version: "0.2.0"
 slug: "openchamber_ha"
 image: "ghcr.io/emelbaer/openchamber-ha-addon"
 url: "https://github.com/emelbaer/openchamber"
