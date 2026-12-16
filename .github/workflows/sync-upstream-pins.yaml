@@ -1,0 +1,158 @@
+---
+name: Sync upstream pins
+
+# Keeps this fork's build pins aligned with the upstream add-on repository
+# (magnusoverli/opencode). Only the pins we intentionally inherit are copied;
+# this fork's own identity, options, tools (pixi/gh) and patches are untouched.
+#
+# OpenCode V2 is deliberately NOT synced: upgrading it requires matching
+# package.json / rootfs changes, so a human decides that bump. This job only
+# reports a pending V2 change in the summary.
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'  # Every Monday at 09:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: push-to-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync inherited pins from upstream
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch upstream stable build.yaml
+        id: upstream
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          URL="https://raw.githubusercontent.com/magnusoverli/opencode/main/ha_opencode/build.yaml"
+          curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 "$URL" -o /tmp/upstream-build.yaml
+          test -s /tmp/upstream-build.yaml
+
+          for key in NODE_VERSION OPENCHAMBER_VERSION OPENCHAMBER_REVISION \
+                     TINFOIL_VERSION TSX_VERSION TTYD_VERSION YQ_VERSION \
+                     HAB_VERSION HAB_REVISION ZIGPORTER_VERSION OPENCODE_V2_VERSION; do
+            value=$(sed -n "s/^[[:space:]]*${key}:[[:space:]]*\"\([^\"]*\)\".*/\1/p" /tmp/upstream-build.yaml | head -1)
+            if [ -z "$value" ]; then
+              echo "::error::${key} not found in upstream build.yaml"
+              exit 1
+            fi
+            echo "${key}=${value}" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Apply inherited pins to build.yaml and Dockerfile
+        id: apply
+        shell: bash
+        env:
+          UP_NODE: ${{ steps.upstream.outputs.NODE_VERSION }}
+          UP_OC_VERSION: ${{ steps.upstream.outputs.OPENCHAMBER_VERSION }}
+          UP_OC_REV: ${{ steps.upstream.outputs.OPENCHAMBER_REVISION }}
+          UP_TINFOIL: ${{ steps.upstream.outputs.TINFOIL_VERSION }}
+          UP_TSX: ${{ steps.upstream.outputs.TSX_VERSION }}
+          UP_TTYD: ${{ steps.upstream.outputs.TTYD_VERSION }}
+          UP_YQ: ${{ steps.upstream.outputs.YQ_VERSION }}
+          UP_HAB: ${{ steps.upstream.outputs.HAB_VERSION }}
+          UP_HAB_REV: ${{ steps.upstream.outputs.HAB_REVISION }}
+          UP_ZIG: ${{ steps.upstream.outputs.ZIGPORTER_VERSION }}
+          UP_V2: ${{ steps.upstream.outputs.OPENCODE_V2_VERSION }}
+        run: |
+          set -euo pipefail
+          BUILD=openchamber/build.yaml
+          DOCKER=openchamber/Dockerfile
+
+          bump_yaml() {
+            local key="$1" value="$2"
+            sed -i -E "s|^([[:space:]]*)${key}:[[:space:]]*\".*\"|\\1${key}: \"${value}\"|" "$BUILD"
+            grep -qE "^[[:space:]]*${key}:[[:space:]]*\"${value}\"$" "$BUILD" || {
+              echo "::error::Failed to set ${key} in ${BUILD}"; exit 1; }
+          }
+
+          bump_arg() {
+            local key="$1" value="$2"
+            sed -i -E "s|^ARG ${key}=.*|ARG ${key}=${value}|" "$DOCKER"
+            grep -qx "ARG ${key}=${value}" "$DOCKER" || {
+              echo "::error::Failed to set ${key} in ${DOCKER}"; exit 1; }
+          }
+
+          bump_yaml NODE_VERSION "$UP_NODE"
+          bump_yaml OPENCHAMBER_VERSION "$UP_OC_VERSION"
+          bump_yaml OPENCHAMBER_REVISION "$UP_OC_REV"
+          bump_yaml TINFOIL_VERSION "$UP_TINFOIL"
+          bump_yaml TSX_VERSION "$UP_TSX"
+          bump_yaml TTYD_VERSION "$UP_TTYD"
+          bump_yaml YQ_VERSION "$UP_YQ"
+          bump_yaml HAB_VERSION "$UP_HAB"
+          bump_yaml HAB_REVISION "$UP_HAB_REV"
+          bump_yaml ZIGPORTER_VERSION "$UP_ZIG"
+
+          bump_arg NODE_VERSION "$UP_NODE"
+          bump_arg OPENCHAMBER_VERSION "$UP_OC_VERSION"
+          bump_arg OPENCHAMBER_REVISION "$UP_OC_REV"
+          bump_arg TINFOIL_VERSION "$UP_TINFOIL"
+          bump_arg TSX_VERSION "$UP_TSX"
+          bump_arg TTYD_VERSION "$UP_TTYD"
+          bump_arg YQ_VERSION "$UP_YQ"
+          bump_arg HAB_VERSION "$UP_HAB"
+          bump_arg HAB_REVISION "$UP_HAB_REV"
+          bump_arg ZIGPORTER_VERSION "$UP_ZIG"
+
+          # OPENCHAMBER_REVISION must be an immutable commit.
+          printf '%s' "$UP_OC_REV" | grep -Eq '^[a-f0-9]{40}$' || {
+            echo "::error::Upstream OPENCHAMBER_REVISION is not a 40-char commit"; exit 1; }
+
+          LOCAL_V2=$(sed -n 's/^[[:space:]]*OPENCODE_V2_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' "$BUILD" | head -1)
+          if [ "$LOCAL_V2" != "$UP_V2" ]; then
+            echo "v2_pending=${LOCAL_V2}->${UP_V2}" >> "$GITHUB_OUTPUT"
+            echo "OPENCODE_V2_VERSION differs (local ${LOCAL_V2}, upstream ${UP_V2}); not auto-bumping."
+          fi
+
+          if git diff --quiet -- "$BUILD" "$DOCKER"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git --no-pager diff -- "$BUILD" "$DOCKER"
+          fi
+
+      - name: Commit and push pin updates
+        if: steps.apply.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add openchamber/build.yaml openchamber/Dockerfile
+          git commit -m "chore: sync inherited build pins from upstream"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin main && break
+            sleep $((attempt * 5))
+          done
+
+      - name: Summary
+        shell: bash
+        env:
+          PENDING: ${{ steps.apply.outputs.v2_pending }}
+        run: |
+          {
+            echo "## Upstream pin sync"
+            echo
+            if [ -n "${PENDING}" ]; then
+              echo "OpenCode V2 pin changed upstream (${PENDING}). Manual bump required: package.json/rootfs must move with it."
+            else
+              echo "OpenCode V2 pin already in sync."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
