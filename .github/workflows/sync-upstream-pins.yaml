@@ -1,18 +1,24 @@
 ---
-name: Sync upstream pins
+name: Sync upstream add-on payload
 
-# Keeps this fork's build pins aligned with the upstream add-on repository
-# (magnusoverli/opencode). Only the pins we intentionally inherit are copied;
-# this fork's own identity, options, tools (pixi/gh) and patches are untouched.
+# Keeps this fork's openchamber/ payload aligned with the upstream stable
+# add-on (magnusoverli/opencode, ha_opencode/). Upstream releases change the
+# version-coupled patch scripts, fixtures and tests as well as the build pins;
+# copying only the pins produces an image that fails its own build guards.
 #
-# OpenCode V2 is deliberately NOT synced: upgrading it requires matching
-# package.json / rootfs changes, so a human decides that bump. This job only
-# reports a pending V2 change in the summary.
+# This job copies the whole payload, then re-applies this fork's own identity
+# and tools from patches/openchamber-customizations.patch. It fails closed:
+# if that patch no longer applies, nothing is committed and a human re-bases it.
 
 on:
   schedule:
     - cron: '0 9 * * 1'  # Every Monday at 09:00 UTC
   workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 'Upstream git ref to sync from'
+        required: false
+        default: 'main'
 
 concurrency:
   group: push-to-main
@@ -20,7 +26,7 @@ concurrency:
 
 jobs:
   sync:
-    name: Sync inherited pins from upstream
+    name: Sync full upstream payload
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -33,126 +39,117 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Fetch upstream stable build.yaml
+      - name: Capture fork-owned files
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -n 's/^version: "\(.*\)"$/\1/p' openchamber/config.yaml | head -1 > /tmp/fork-version
+          test -s /tmp/fork-version
+          cp openchamber/CHANGELOG.md /tmp/fork-changelog.md
+          echo "Fork version: $(cat /tmp/fork-version)"
+
+      - name: Fetch upstream payload
         id: upstream
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ inputs.upstream_ref || 'main' }}
         run: |
           set -euo pipefail
-          URL="https://raw.githubusercontent.com/magnusoverli/opencode/main/ha_opencode/build.yaml"
-          curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 "$URL" -o /tmp/upstream-build.yaml
-          test -s /tmp/upstream-build.yaml
+          git clone --depth 1 --branch "${REF}" https://github.com/magnusoverli/opencode.git /tmp/upstream
+          SHA=$(git -C /tmp/upstream rev-parse HEAD)
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          test -d /tmp/upstream/ha_opencode || {
+            echo "::error::Upstream has no ha_opencode/ payload"; exit 1; }
+          mkdir -p /tmp/payload
+          git -C /tmp/upstream archive "${SHA}" ha_opencode \
+            | tar -x -C /tmp/payload --strip-components=1
+          test -f /tmp/payload/config.yaml
+          test -f /tmp/payload/Dockerfile
 
-          for key in NODE_VERSION OPENCHAMBER_VERSION OPENCHAMBER_REVISION \
-                     TINFOIL_VERSION TSX_VERSION TTYD_VERSION YQ_VERSION \
-                     HAB_VERSION HAB_REVISION ZIGPORTER_VERSION OPENCODE_V2_VERSION; do
-            value=$(sed -n "s/^[[:space:]]*${key}:[[:space:]]*\"\([^\"]*\)\".*/\1/p" /tmp/upstream-build.yaml | head -1)
-            if [ -z "$value" ]; then
-              echo "::error::${key} not found in upstream build.yaml"
-              exit 1
-            fi
-            echo "${key}=${value}" >> "$GITHUB_OUTPUT"
-          done
-
-      - name: Apply inherited pins to build.yaml and Dockerfile
-        id: apply
+      - name: Replace payload and re-apply customizations
         shell: bash
-        env:
-          UP_NODE: ${{ steps.upstream.outputs.NODE_VERSION }}
-          UP_OC_VERSION: ${{ steps.upstream.outputs.OPENCHAMBER_VERSION }}
-          UP_OC_REV: ${{ steps.upstream.outputs.OPENCHAMBER_REVISION }}
-          UP_TINFOIL: ${{ steps.upstream.outputs.TINFOIL_VERSION }}
-          UP_TSX: ${{ steps.upstream.outputs.TSX_VERSION }}
-          UP_TTYD: ${{ steps.upstream.outputs.TTYD_VERSION }}
-          UP_YQ: ${{ steps.upstream.outputs.YQ_VERSION }}
-          UP_HAB: ${{ steps.upstream.outputs.HAB_VERSION }}
-          UP_HAB_REV: ${{ steps.upstream.outputs.HAB_REVISION }}
-          UP_ZIG: ${{ steps.upstream.outputs.ZIGPORTER_VERSION }}
-          UP_V2: ${{ steps.upstream.outputs.OPENCODE_V2_VERSION }}
         run: |
           set -euo pipefail
+          VERSION=$(cat /tmp/fork-version)
+          rm -rf openchamber
+          cp -a /tmp/payload openchamber
+
+          # Release notes and version belong to this fork, not upstream. The
+          # patch uses the fork version as context in config.yaml and fails
+          # closed when upstream has drifted beyond the reviewed anchors.
+          cp /tmp/fork-changelog.md openchamber/CHANGELOG.md
+          sed -i "s/^version: .*/version: \"${VERSION}\"/" openchamber/config.yaml
+          grep -qx "version: \"${VERSION}\"" openchamber/config.yaml
+
+          git apply patches/openchamber-customizations.patch
+
+      - name: Verify fork identity and pin consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          CFG=openchamber/config.yaml
           BUILD=openchamber/build.yaml
           DOCKER=openchamber/Dockerfile
 
-          bump_yaml() {
-            local key="$1" value="$2"
-            sed -i -E "s|^([[:space:]]*)${key}:[[:space:]]*\".*\"|\\1${key}: \"${value}\"|" "$BUILD"
-            grep -qE "^[[:space:]]*${key}:[[:space:]]*\"${value}\"$" "$BUILD" || {
-              echo "::error::Failed to set ${key} in ${BUILD}"; exit 1; }
-          }
+          grep -qx 'name: "OpenChamber"' "$CFG"
+          grep -qx 'slug: "openchamber_ha"' "$CFG"
+          grep -qx 'image: "ghcr.io/emelbaer/openchamber-ha-addon"' "$CFG"
+          grep -qx 'url: "https://github.com/emelbaer/openchamber"' "$CFG"
+          grep -qx 'panel_title: AI Workspace' "$CFG"
+          grep -qx '  interface_mode: "openchamber"' "$CFG"
+          grep -qx '  PIXI_VERSION: "v0.87.0"' "$BUILD"
+          grep -qx '  GH_VERSION: "v2.107.0"' "$BUILD"
+          grep -qx 'ARG PIXI_VERSION=v0.87.0' "$DOCKER"
+          grep -qx 'ARG GH_VERSION=v2.107.0' "$DOCKER"
+          ! grep -q 'ghcr.io/magnusoverli/ha_opencode' "$CFG"
 
-          bump_arg() {
-            local key="$1" value="$2"
-            sed -i -E "s|^ARG ${key}=.*|ARG ${key}=${value}|" "$DOCKER"
-            grep -qx "ARG ${key}=${value}" "$DOCKER" || {
-              echo "::error::Failed to set ${key} in ${DOCKER}"; exit 1; }
-          }
+          # Every build.yaml arg must have an identical Dockerfile ARG default.
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+          build = Path("openchamber/build.yaml").read_text(encoding="utf-8")
+          docker = Path("openchamber/Dockerfile").read_text(encoding="utf-8")
+          args = dict(re.findall(r'^  ([A-Z0-9_]+):\s*"([^"]*)"', build, re.M))
+          dargs = dict(re.findall(r'^ARG ([A-Z0-9_]+)=(.*)$', docker, re.M))
+          if not args:
+              sys.exit("::error::No build args found in build.yaml")
+          for key, value in args.items():
+              if dargs.get(key) != value:
+                  sys.exit(f"::error::{key}: build.yaml={value!r}, Dockerfile={dargs.get(key)!r}")
+          print(f"All {len(args)} build args match their Dockerfile ARG defaults.")
+          PY
 
-          bump_yaml NODE_VERSION "$UP_NODE"
-          bump_yaml OPENCHAMBER_VERSION "$UP_OC_VERSION"
-          bump_yaml OPENCHAMBER_REVISION "$UP_OC_REV"
-          bump_yaml TINFOIL_VERSION "$UP_TINFOIL"
-          bump_yaml TSX_VERSION "$UP_TSX"
-          bump_yaml TTYD_VERSION "$UP_TTYD"
-          bump_yaml YQ_VERSION "$UP_YQ"
-          bump_yaml HAB_VERSION "$UP_HAB"
-          bump_yaml HAB_REVISION "$UP_HAB_REV"
-          bump_yaml ZIGPORTER_VERSION "$UP_ZIG"
-
-          bump_arg NODE_VERSION "$UP_NODE"
-          bump_arg OPENCHAMBER_VERSION "$UP_OC_VERSION"
-          bump_arg OPENCHAMBER_REVISION "$UP_OC_REV"
-          bump_arg TINFOIL_VERSION "$UP_TINFOIL"
-          bump_arg TSX_VERSION "$UP_TSX"
-          bump_arg TTYD_VERSION "$UP_TTYD"
-          bump_arg YQ_VERSION "$UP_YQ"
-          bump_arg HAB_VERSION "$UP_HAB"
-          bump_arg HAB_REVISION "$UP_HAB_REV"
-          bump_arg ZIGPORTER_VERSION "$UP_ZIG"
-
-          # OPENCHAMBER_REVISION must be an immutable commit.
-          printf '%s' "$UP_OC_REV" | grep -Eq '^[a-f0-9]{40}$' || {
-            echo "::error::Upstream OPENCHAMBER_REVISION is not a 40-char commit"; exit 1; }
-
-          LOCAL_V2=$(sed -n 's/^[[:space:]]*OPENCODE_V2_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' "$BUILD" | head -1)
-          if [ "$LOCAL_V2" != "$UP_V2" ]; then
-            echo "v2_pending=${LOCAL_V2}->${UP_V2}" >> "$GITHUB_OUTPUT"
-            echo "OPENCODE_V2_VERSION differs (local ${LOCAL_V2}, upstream ${UP_V2}); not auto-bumping."
-          fi
-
-          if git diff --quiet -- "$BUILD" "$DOCKER"; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            git --no-pager diff -- "$BUILD" "$DOCKER"
-          fi
-
-      - name: Commit and push pin updates
-        if: steps.apply.outputs.changed == 'true'
+      - name: Commit and push payload sync
+        id: commit
         shell: bash
+        env:
+          SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Payload already matches upstream plus fork customizations."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add openchamber/build.yaml openchamber/Dockerfile
-          git commit -m "chore: sync inherited build pins from upstream"
+          git add -A openchamber
+          git commit -m "chore: sync upstream add-on payload (${SHA})"
           for attempt in 1 2 3; do
             git pull --rebase origin main && git push origin main && break
             sleep $((attempt * 5))
           done
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Summary
         shell: bash
         env:
-          PENDING: ${{ steps.apply.outputs.v2_pending }}
+          SHA: ${{ steps.upstream.outputs.sha }}
+          CHANGED: ${{ steps.commit.outputs.changed }}
         run: |
           {
-            echo "## Upstream pin sync"
+            echo "## Upstream payload sync"
             echo
-            if [ -n "${PENDING}" ]; then
-              echo "OpenCode V2 pin changed upstream (${PENDING}). Manual bump required: package.json/rootfs must move with it."
-            else
-              echo "OpenCode V2 pin already in sync."
-            fi
+            echo "Upstream ref: \`${SHA}\`"
+            echo "Payload changed: ${CHANGED:-unknown}"
           } >> "$GITHUB_STEP_SUMMARY"
