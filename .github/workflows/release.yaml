@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Both channels ship from main. What separates them is the folder the
-          # add-on lives in — this release publishes ha_opencode/, and beta
+          # add-on lives in — this release publishes openchamber/, and beta
           # work lives in ha_opencode_beta/ where a stable build cannot reach
           # it. Home Assistant only reads the default branch, so a tag off main
           # could not be served anyway.
@@ -53,16 +53,16 @@ jobs:
           # main is allowed to have moved on for beta-only reasons (a beta
           # version bump does exactly that). It is NOT allowed to have moved
           # the stable add-on itself, because this job publishes main's
-          # ha_opencode/ as the storefront for an image built from the tag.
-          if ! git diff --quiet "${TAG}" HEAD -- ha_opencode/; then
-            echo "::error::main has moved past ${TAG} inside ha_opencode/."
+          # openchamber/ as the storefront for an image built from the tag.
+          if ! git diff --quiet "${TAG}" HEAD -- openchamber/; then
+            echo "::error::main has moved past ${TAG} inside openchamber/."
             echo "::error::The published storefront would not match the image built from ${TAG}."
-            git diff --stat "${TAG}" HEAD -- ha_opencode/
+            git diff --stat "${TAG}" HEAD -- openchamber/
             echo "::error::Either tag main's current tip, or reset main to ${TAG}."
             exit 1
           fi
 
-          echo "OK: ${TAG} is on main and ha_opencode/ matches main's tip."
+          echo "OK: ${TAG} is on main and openchamber/ matches main's tip."
 
       - name: Guard against publishing a downgrade
         env:
@@ -70,7 +70,7 @@ jobs:
         run: |
           # Supervisor's update check is `version != latest_version`, not `>`.
           # Publishing a lower version pushes it to every user as an update.
-          CURRENT=$(sed -n 's/^version: "\(.*\)"$/\1/p' ha_opencode/config.yaml)
+          CURRENT=$(sed -n 's/^version: "\(.*\)"$/\1/p' openchamber/config.yaml)
           echo "main currently advertises: ${CURRENT}"
           echo "this release would set:    ${NEW}"
 
@@ -89,19 +89,19 @@ jobs:
       - name: Update version in config.yaml
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          sed -i "s/^version: .*/version: \"${VERSION}\"/" ha_opencode/config.yaml
-          sed -i 's|^image: .*|image: "ghcr.io/magnusoverli/ha_opencode"|' ha_opencode/config.yaml
+          sed -i "s/^version: .*/version: \"${VERSION}\"/" openchamber/config.yaml
+          sed -i 's|^image: .*|image: "ghcr.io/emelbaer/openchamber-ha-addon"|' openchamber/config.yaml
 
           # Assert the sed actually matched. Previously a silently-unmatched
           # pattern was indistinguishable from "already correct".
-          grep -qx "version: \"${VERSION}\"" ha_opencode/config.yaml || {
+          grep -qx "version: \"${VERSION}\"" openchamber/config.yaml || {
             echo "::error::version: line was not rewritten to \"${VERSION}\"."
-            grep -n "^version:" ha_opencode/config.yaml
+            grep -n "^version:" openchamber/config.yaml
             exit 1
           }
-          grep -qx 'image: "ghcr.io/magnusoverli/ha_opencode"' ha_opencode/config.yaml || {
+          grep -qx 'image: "ghcr.io/emelbaer/openchamber-ha-addon"' openchamber/config.yaml || {
             echo "::error::image: line was not rewritten."
-            grep -n "^image:" ha_opencode/config.yaml
+            grep -n "^image:" openchamber/config.yaml
             exit 1
           }
 
@@ -109,7 +109,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add ha_opencode/config.yaml
+          git add openchamber/config.yaml
 
           if git diff --cached --quiet; then
             echo "main already advertises ${{ steps.version.outputs.version }} — nothing to commit."
@@ -143,10 +143,10 @@ jobs:
             /^## ${VERSION}$/ { found=1; next }
             found && /^## / { exit }
             found { print }
-          " ha_opencode/CHANGELOG.md)
+          " openchamber/CHANGELOG.md)
 
           if [ -z "${CHANGELOG}" ]; then
-            echo "::warning::No '## ${VERSION}' section found in ha_opencode/CHANGELOG.md — the release body will be empty."
+            echo "::warning::No '## ${VERSION}' section found in openchamber/CHANGELOG.md — the release body will be empty."
           fi
 
           echo "content<<EOF" >> $GITHUB_OUTPUT

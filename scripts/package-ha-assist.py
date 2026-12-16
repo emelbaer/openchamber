@@ -12,7 +12,7 @@ def main():
     parser.add_argument("output", type=Path, help="Destination ZIP path")
     parser.add_argument("--channel", choices=("stable", "beta"), default="beta")
     args = parser.parse_args()
-    addon = "ha_opencode" if args.channel == "stable" else "ha_opencode_beta"
+    addon = "openchamber" if args.channel == "stable" else "ha_opencode_beta"
     source = Path(__file__).resolve().parent.parent / addon / "rootfs/opt/opencode-assist/custom_components/opencode_assist"
     manifest = json.loads((source / "manifest.json").read_text())
     if manifest["domain"] != "opencode_assist" or not manifest.get("version"):
