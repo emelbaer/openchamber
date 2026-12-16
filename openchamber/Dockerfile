@@ -10,7 +10,7 @@ FROM node:${NODE_VERSION}-trixie-slim AS node-runtime
 # installed. Build with the reviewed security lock, on the target's native runner.
 FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS openchamber-bun
 FROM node-runtime AS openchamber-builder
-ARG OPENCHAMBER_REVISION=30c70496a5ca0105e04e60a783964576973edc8f
+ARG OPENCHAMBER_REVISION=1232eeb7bb6fdd94586e4e48bf7f669e33e10e0e
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client python3 g++ make \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=openchamber-bun /usr/local/bin/bun /usr/local/bin/bun
@@ -91,8 +91,8 @@ RUN --mount=type=bind,source=test/openchamber-request-body.mjs,target=/tmp/openc
 FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie AS hab-builder
 
 ARG BUILD_ARCH
-ARG HAB_VERSION=1.10.0
-ARG HAB_REVISION=7c2883b7cca0d57db87eea82ed7e8dfefcbcceb2
+ARG HAB_VERSION=1.12.1
+ARG HAB_REVISION=822acf9f8fedbc6bd00957132feabfb1988d24a1
 RUN git clone --depth 1 --branch "${HAB_VERSION}" https://github.com/balloob/home-assistant-build-cli.git /src \
     && test "$(git -C /src rev-parse HEAD)" = "${HAB_REVISION}"
 WORKDIR /src
@@ -115,7 +115,7 @@ ARG ADDON_CHANNEL=stable
 ARG TTYD_VERSION=1.7.7
 # One pinned V2 runtime and its matching plugin API. No V1 runtime is installed.
 ARG OPENCODE_V2_VERSION=2.4.1
-ARG OPENCHAMBER_VERSION=2.8.0
+ARG OPENCHAMBER_VERSION=2.10.0
 ARG TINFOIL_VERSION=1.4.0
 ARG TSX_VERSION=4.23.15
 ARG YQ_VERSION=v4.54.3
