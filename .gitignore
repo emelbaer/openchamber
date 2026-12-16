@@ -7,6 +7,11 @@ package-lock.json
 !ha_opencode/rootfs/opt/opencode-v2-homeassistant/package-lock.json
 !ha_opencode/rootfs/opt/ha-lsp-server/package-lock.json
 !ha_opencode/rootfs/opt/ha-mcp-server/package-lock.json
+# This fork's payload lives in openchamber/ (upstream: ha_opencode/).
+!openchamber/rootfs/opt/opencode-v2-homeassistant/package-lock.json
+!openchamber/rootfs/opt/ha-lsp-server/package-lock.json
+!openchamber/rootfs/opt/ha-mcp-server/package-lock.json
+!openchamber/rootfs/opt/ppq-private-runtime/package-lock.json
 
 # OS files
 .DS_Store
