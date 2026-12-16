@@ -1,4 +1,4 @@
-﻿---
+---
 name: "OpenChamber"
 description: "OpenChamber web UI for OpenCode on Home Assistant (based on magnusoverli/opencode add-on)"
 version: "0.2.0"
@@ -22,7 +22,7 @@ ports:
   4097/tcp: null
 ports_description:
   4096/tcp: "OpenCode LAN API: HTTPS proxy or direct desktop HTTP/HTTPS. Use a different host port if beta is also installed."
-  4097/tcp: "Authenticated OpenChamber LAN web UI â€” requires OpenChamber mode, LAN access and a trusted HTTPS reverse proxy."
+  4097/tcp: "Authenticated OpenChamber LAN web UI — requires OpenChamber mode, LAN access and a trusted HTTPS reverse proxy."
 
 # File access - Home Assistant config directory
 map:
@@ -54,18 +54,18 @@ udev: false
 # User-configurable options.
 #
 # The Home Assistant Configuration tab renders one flat list of fields in the
-# exact key order of the schema block below â€” it supports no headings, no
+# exact key order of the schema block below — it supports no headings, no
 # collapsible sections, and no conditional visibility. Order is therefore the
 # only grouping mechanism available, so the sequence below is deliberate:
 #
-#   1. Presentation        â€” what the user looks at every day
-#   2. HA integration      â€” what OpenCode may do inside Home Assistant
-#   3. Access control      â€” what OpenCode may read
-#   4. Runtime             â€” how OpenCode itself is built and updated
-#   5. Network exposure    â€” what is reachable from outside
-#   6. Model providers     â€” where inference happens
-#   7. Optional hardware   â€” Zigbee2MQTT and serial passthrough
-#   8. Advanced escapes    â€” raw env vars and raw config
+#   1. Presentation        — what the user looks at every day
+#   2. HA integration      — what OpenCode may do inside Home Assistant
+#   3. Access control      — what OpenCode may read
+#   4. Runtime             — how OpenCode itself is built and updated
+#   5. Network exposure    — what is reachable from outside
+#   6. Model providers     — where inference happens
+#   7. Optional hardware   — Zigbee2MQTT and serial passthrough
+#   8. Advanced escapes    — raw env vars and raw config
 #
 # Two rules hold throughout: a field that only makes sense when another field
 # is on sits directly beneath it, and the riskiest/rarest options sit last.
@@ -97,7 +97,7 @@ options:
   screenshot_enabled: false
   # Long-lived access token for direct HA Core API access.
   # Required for ESPHome ingress and the screenshot tool
-  # (create at: Profile â†’ Long-lived access tokens).
+  # (create at: Profile → Long-lived access tokens).
   access_token: ""
   # Native settings have NO image defaults: Supervisor merges defaults into saved
   # options. Startup persists fresh=true/home_assistant versus legacy effective
@@ -117,7 +117,7 @@ options:
   # for fully unrestricted file access.
   restrict_sensitive_files: true
   # Add-on development guidance for the mounted /addons and /addon_configs
-  # folders. Guidance only â€” the mounts are static add-on metadata.
+  # folders. Guidance only — the mounts are static add-on metadata.
   addon_access_enabled: false
 
   # --- 4. OpenCode runtime -----------------------------------------------
@@ -155,7 +155,7 @@ options:
   ppq_api_key: ""
 
   # --- 7. Optional hardware ----------------------------------------------
-  # Zigbee2MQTT (optional â€” only needed for zigporter Z2M commands, and only
+  # Zigbee2MQTT (optional — only needed for zigporter Z2M commands, and only
   # when auto-discovery does not find the Zigbee2MQTT add-on).
   # Include http:// or https://. Host/IP-only values are treated as http://.
   z2m_url: ""
@@ -256,25 +256,29 @@ schema:
   external_mcp_config: str?
   user_hooks_enabled: bool
 
-# Exclude caches from backups
+# Stop writers while Supervisor copies the database, WAL and other app state.
+backup: cold
+# Match the full private data root for repository and local installations.
+# Avoid excluding identically named directories in skills and installed packages.
 backup_exclude:
-  - ".npm/*"
-  - ".npm-global/*"
-  - ".cache/*"
-  - ".local/share/opencode/cache/*"
-  - ".env_vars"
-  - ".env_vars_discovered"
-  - "evaluations/*"
+  - "data/*_ha_opencode/.npm/*"
+  - "data/*_ha_opencode/.cache/*"
+  - "data/*_ha_opencode/.local/share/opencode/cache/*"
+  - "data/*_ha_opencode/.env_vars"
+  - "data/*_ha_opencode/.env_vars_discovered"
+  - "data/*_ha_opencode/evaluations/*"
+  # Preserve complete speech models, cached archives and user-installed packages.
+  - "data/*_ha_opencode/.config/openchamber/speech-models/.downloads/*.tmp-[0-9]*"
+  - "data/*_ha_opencode/.config/openchamber/speech-models/.staging-*-[0-9]*"
+  # Allow the unprivileged CLI to recreate its log directory after restore.
+  - "data/*_ha_opencode/opencode-tui/data/opencode/log"
   # Generated home context is rebuilt at every start; restoring a stale copy
   # would describe a different installation.
-  - "context/*"
+  - "data/*_ha_opencode/context/*"
   # V2 migration candidates are disposable and may contain transient plaintext
   # copies. Only an activated V2 generation belongs in a backup.
-  - "v2/work/*"
-  - "v2/cache/*"
+  - "data/*_ha_opencode/v2/work/*"
+  - "data/*_ha_opencode/v2/cache/*"
   # Startup-hook output. Hooks run with the Supervisor token and any keys the
   # user configured, so whatever they print must not travel in a backup.
-  - "hooks/*"
-
-
-
+  - "data/*_ha_opencode/hooks/*"
